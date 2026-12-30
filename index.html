@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мониторинг температуры</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #0f1115;
+      color: #eef1f5;
+      margin: 0;
+      padding: 16px;
+      display: flex;
+      justify-content: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 480px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+    }
+    h1 {
+      font-size: 20px;
+      margin: 0;
+      font-weight: 600;
+    }
+    .sync {
+      font-size: 12px;
+      color: #8b95a5;
+    }
+    .card {
+      background: #181c23;
+      border: 1px solid #252b36;
+      border-radius: 16px;
+      padding: 18px;
+      margin-bottom: 14px;
+    }
+    .card-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .title {
+      font-size: 16px;
+      font-weight: 600;
+      color: #cfd8e3;
+    }
+    .badge {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 9px;
+      border-radius: 999px;
+      letter-spacing: 0.4px;
+    }
+    .online {
+      background: rgba(46, 204, 113, 0.15);
+      color: #2ecc71;
+    }
+    .offline {
+      background: rgba(231, 76, 60, 0.15);
+      color: #e74c3c;
+    }
+    .temp {
+      font-size: 44px;
+      font-weight: 700;
+      line-height: 1.1;
+      margin: 6px 0 12px;
+    }
+    .metrics {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .metric-box {
+      background: #12151b;
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .metric-label {
+      font-size: 12px;
+      color: #8b95a5;
+      margin-bottom: 4px;
+    }
+    .metric-val {
+      font-size: 18px;
+      font-weight: 600;
+    }
+    .footer {
+      font-size: 12px;
+      color: #7a8494;
+      display: flex;
+      justify-content: space-between;
+    }
+    .err-banner {
+      background: rgba(231, 76, 60, 0.15);
+      border: 1px solid rgba(231, 76, 60, 0.4);
+      color: #ff8a80;
+      padding: 12px;
+      border-radius: 12px;
+      font-size: 13px;
+      margin-bottom: 14px;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Датчики температуры</h1>
+      <div class="sync" id="syncTime">Подключение...</div>
+    </header>
+
+    <div class="err-banner" id="errBox"></div>
+
+    <!-- Карточка BME280 -->
+    <div class="card">
+      <div class="card-top">
+        <span class="title">Комната (BME280)</span>
+        <span class="badge offline" id="bmeStatus">ОФЛАЙН</span>
+      </div>
+      <div class="temp" id="bmeTemp">— °C</div>
+      <div class="metrics">
+        <div class="metric-box">
+          <div class="metric-label">Влажность</div>
+          <div class="metric-val" id="bmeHum">— %</div>
+        </div>
+        <div class="metric-box">
+          <div class="metric-label">Давление</div>
+          <div class="metric-val" id="bmePress">— мм</div>
+        </div>
+      </div>
+      <div class="footer">
+        <span id="bmeUptime">Аптайм: —</span>
+        <span id="bmeAge">Нет данных</span>
+      </div>
+    </div>
+
+    <!-- Карточка DS18B20 -->
+    <div class="card">
+      <div class="card-top">
+        <span class="title">Датчик тепла (DS18B20)</span>
+        <span class="badge offline" id="dsStatus">ОФЛАЙН</span>
+      </div>
+      <div class="temp" id="dsTemp">— °C</div>
+      <div class="footer">
+        <span id="dsUptime">Аптайм: —</span>
+        <span id="dsAge">Нет данных</span>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DB_HOST = "tempper-ddc9c-default-rtdb.europe-west1.firebasedatabase.app";
+    const STALE_LIMIT_MS = 25000;
+
+    const tracker = {
+      bme: { lastUptime: null, changedAt: 0 },
+      ds:  { lastUptime: null, changedAt: 0 }
+    };
+
+    function formatUptime(sec) {
+      if (typeof sec !== "number") return "—";
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      const s = sec % 60;
+      if (h > 0) return `${h}ч ${m}м ${s}с`;
+      if (m > 0) return `${m}м ${s}с`;
+      return `${s}с`;
+    }
+
+    function checkOnline(key, uptime) {
+      const now = Date.now();
+      const state = tracker[key];
+      if (typeof uptime !== "number") return { online: false, ageSec: null };
+
+      if (state.lastUptime !== uptime) {
+        state.lastUptime = uptime;
+        state.changedAt = now;
+      }
+      const diff = now - state.changedAt;
+      return {
+        online: diff < STALE_LIMIT_MS,
+        ageSec: Math.floor(diff / 1000)
+      };
+    }
+
+    function setBadge(el, isOnline) {
+      el.textContent = isOnline ? "ОНЛАЙН" : "ОФЛАЙН";
+      el.className = "badge " + (isOnline ? "online" : "offline");
+    }
+
+    // Обработчик ответа от Firebase (JSONP)
+    window.onFirebaseData = function(data) {
+      const errBox = document.getElementById("errBox");
+      if (!data || data.error) {
+        errBox.textContent = "Ошибка доступа к Firebase: " + (data ? data.error : "пустой ответ (проверьте Rules: .read = true)");
+        errBox.style.display = "block";
+        return;
+      }
+
+      errBox.style.display = "none";
+
+      // Обновление BME280
+      const bme = data.esp8266_bme;
+      if (bme && typeof bme.temp_c === "number") {
+        const st = checkOnline("bme", bme.uptime_sec);
+        setBadge(document.getElementById("bmeStatus"), st.online);
+        document.getElementById("bmeTemp").textContent = bme.temp_c.toFixed(2) + " °C";
+        document.getElementById("bmeHum").textContent =
+          typeof bme.humidity === "number" ? bme.humidity.toFixed(1) + " %" : "— %";
+        document.getElementById("bmePress").textContent =
+          typeof bme.pressure_mmhg === "number" ? bme.pressure_mmhg.toFixed(1) + " мм" : "— мм";
+        document.getElementById("bmeUptime").textContent = "Аптайм: " + formatUptime(bme.uptime_sec);
+        document.getElementById("bmeAge").textContent =
+          st.ageSec === 0 ? "Только что" : `Обновлено ${st.ageSec} с назад`;
+      }
+
+      // Обновление DS18B20
+      const ds = data.esp8266_temp;
+      if (ds && typeof ds.temp_c === "number") {
+        const st = checkOnline("ds", ds.uptime_sec);
+        setBadge(document.getElementById("dsStatus"), st.online);
+        document.getElementById("dsTemp").textContent = ds.temp_c.toFixed(2) + " °C";
+        document.getElementById("dsUptime").textContent = "Аптайм: " + formatUptime(ds.uptime_sec);
+        document.getElementById("dsAge").textContent =
+          st.ageSec === 0 ? "Только что" : `Обновлено ${st.ageSec} с назад`;
+      }
+
+      const nowStr = new Date().toLocaleTimeString("ru-RU");
+      document.getElementById("syncTime").textContent = "Обновлено в " + nowStr;
+    };
+
+    function fetchSensors() {
+      const old = document.getElementById("fb_jsonp");
+      if (old) old.remove();
+
+      const s = document.createElement("script");
+      s.id = "fb_jsonp";
+      s.src = "https://" + DB_HOST + "/sensors.json?callback=onFirebaseData&t=" + Date.now();
+      s.onerror = function() {
+        const errBox = document.getElementById("errBox");
+        errBox.textContent = "Не удалось загрузить данные с сервера Firebase (проверьте интернет или блокировку домена).";
+        errBox.style.display = "block";
+      };
+      document.body.appendChild(s);
+    }
+
+    fetchSensors();
+    setInterval(fetchSensors, 3000);
+  </script>
+</body>
+</html>
